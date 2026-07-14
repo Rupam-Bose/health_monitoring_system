@@ -313,27 +313,51 @@ async function fetchLatest() {
       fetch('/api/sensor-data?limit=50', { headers: { 'Accept': 'application/json' } }),
     ]);
 
+    // ── Server is reachable (even 404 = no data yet is OK) ──────
     if (latestRes.ok) {
       const latest = await latestRes.json();
-      updateCards(latest);
-      setConnectionStatus(true);
+      // latest is null → no ESP32 data yet
+      if (latest && latest.id) {
+        updateCards(latest);
+        setConnectionStatus('live');
+      } else {
+        setConnectionStatus('nodata');
+      }
+    } else if (latestRes.status === 404) {
+      // Server OK but DB empty — waiting for ESP32
+      setConnectionStatus('nodata');
+    } else {
+      setConnectionStatus('error');
     }
 
     if (historyRes.ok) {
       allReadings = await historyRes.json();
-      updateCharts(allReadings);
+      if (allReadings.length > 0) updateCharts(allReadings);
     }
   } catch(e) {
-    setConnectionStatus(false);
-    console.warn('Poll error:', e);
+    // Real network failure
+    setConnectionStatus('disconnected');
+    console.warn('[Dashboard] Poll error:', e);
   }
 }
 
-function setConnectionStatus(connected) {
+/**
+ * @param {'live'|'nodata'|'error'|'disconnected'} state
+ */
+function setConnectionStatus(state) {
   const dot  = document.getElementById('connection-status');
   const text = document.getElementById('status-text');
-  if (dot)  { dot.className = 'status-dot ' + (connected ? 'connected' : 'error'); }
-  if (text) { text.textContent = connected ? 'Live' : 'Disconnected'; }
+  if (!dot || !text) return;
+
+  const states = {
+    live:         { cls: 'connected', label: '🟢 Live' },
+    nodata:       { cls: 'waiting',   label: '⏳ Waiting for ESP32…' },
+    error:        { cls: 'error',     label: '⚠️ Server Error' },
+    disconnected: { cls: 'error',     label: '🔴 Disconnected' },
+  };
+  const s = states[state] ?? states.disconnected;
+  dot.className   = 'status-dot ' + s.cls;
+  text.textContent = s.label;
 }
 
 // ============================================================
@@ -369,15 +393,15 @@ function formatTime(dateStr) {
 //  Boot
 // ============================================================
 document.addEventListener('DOMContentLoaded', () => {
+  // Show "waiting" immediately so it's never stuck at "Connecting..."
+  setConnectionStatus('nodata');
+
   // Init charts with server-rendered data if available
   const initialData = window.INITIAL_DATA?.readings || [];
   if (initialData.length > 0) {
     initCharts(initialData);
-    if (initialData.length > 0) {
-      updateCards(initialData[initialData.length - 1]);
-    }
+    updateCards(initialData[initialData.length - 1]);
   } else {
-    // Init empty charts
     initCharts([]);
   }
 
